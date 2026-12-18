@@ -86,17 +86,20 @@ class MainActivity : AppCompatActivity() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
-                provider = future.get()
-                val preview = Preview.Builder().build().also {
-                    it.setSurfaceProvider(b.preview.surfaceProvider)
-                }
+                val cameraProvider = future.get()
+                provider = cameraProvider
+
+                val preview = Preview.Builder().build()
+                preview.setSurfaceProvider(b.preview.surfaceProvider)
+
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(Quality.HD))
                     .build()
-                videoCapture = VideoCapture.withOutput(recorder)
+                val vCap = VideoCapture.withOutput(recorder)
+                videoCapture = vCap
 
-                provider?.unbindAll()
-                provider?.bindToLifecycle(this, cameraSelector, preview, videoCapture)
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(this, cameraSelector, preview, vCap)
             } catch (e: Exception) {
                 Toast.makeText(this, "카메라를 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
             }
@@ -129,8 +132,10 @@ class MainActivity : AppCompatActivity() {
             this, Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
 
-        val pending = vc.output.prepareRecording(this, outputOptions)
-        if (audioGranted) pending.withAudioEnabled()
+        var pending = vc.output.prepareRecording(this, outputOptions)
+        if (audioGranted) {
+            pending = pending.withAudioEnabled()
+        }
 
         recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
             if (event is VideoRecordEvent.Finalize) {
