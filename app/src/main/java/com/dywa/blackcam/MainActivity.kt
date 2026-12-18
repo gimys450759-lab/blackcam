@@ -24,138 +24,144 @@ import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
 import com.dywa.blackcam.databinding.ActivityMainBinding
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var b: ActivityMainBinding
-    private var cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
+    private lateinit var viewBinding: ActivityMainBinding
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
-    private var provider: ProcessCameraProvider? = null
+    private var cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
 
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val camOk = result[Manifest.permission.CAMERA] == true
-        if (camOk) startCamera()
-        else Toast.makeText(this, "카메라 권한을 허용해 주세요", Toast.LENGTH_LONG).show()
-    }
+    private val activityResultLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
+            val granted = permissions[Manifest.permission.CAMERA] ?: false
+            if (granted) {
+                startCamera()
+            } else {
+                Toast.makeText(this, "카메라 권한을 허용해 주세요", Toast.LENGTH_LONG).show()
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        b = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(b.root)
+        viewBinding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(viewBinding.root)
 
-        b.btnFront.setOnClickListener {
+        viewBinding.btnFront.setOnClickListener {
             if (recording == null) {
                 cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
                 startCamera()
             }
         }
-        b.btnBack.setOnClickListener {
+        viewBinding.btnBack.setOnClickListener {
             if (recording == null) {
                 cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
                 startCamera()
             }
         }
-        b.btnRecord.setOnClickListener {
-            if (recording == null) startRecording() else stopRecording()
-        }
-        b.black.setOnClickListener { stopRecording() }
+        viewBinding.btnRecord.setOnClickListener { captureVideo() }
+        viewBinding.black.setOnClickListener { recording?.stop() }
 
-        if (hasAllPermissions()) startCamera()
-        else permissionLauncher.launch(requiredPermissions())
+        if (allPermissionsGranted()) {
+            startCamera()
+        } else {
+            activityResultLauncher.launch(getRequiredPermissions())
+        }
     }
 
-    private fun requiredPermissions(): Array<String> {
-        val list = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+    private fun getRequiredPermissions(): Array<String> {
+        val permissions = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
-            list.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            permissions.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
-        return list.toTypedArray()
+        return permissions.toTypedArray()
     }
 
-    private fun hasAllPermissions(): Boolean =
-        requiredPermissions().all {
+    private fun allPermissionsGranted(): Boolean {
+        return getRequiredPermissions().all {
             ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
         }
+    }
 
     private fun startCamera() {
-        val future = ProcessCameraProvider.getInstance(this)
-        future.addListener({
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
+        cameraProviderFuture.addListener({
+            val cameraProvider = cameraProviderFuture.get()
+
+            val preview = Preview.Builder().build()
+            preview.setSurfaceProvider(viewBinding.preview.surfaceProvider)
+
+            val recorder = Recorder.Builder()
+                .setQualitySelector(QualitySelector.from(Quality.HD))
+                .build()
+            val newVideoCapture = VideoCapture.withOutput(recorder)
+            videoCapture = newVideoCapture
+
             try {
-                val cameraProvider = future.get()
-                provider = cameraProvider
-
-                val preview = Preview.Builder().build()
-                preview.setSurfaceProvider(b.preview.surfaceProvider)
-
-                val recorder = Recorder.Builder()
-                    .setQualitySelector(QualitySelector.from(Quality.HD))
-                    .build()
-                val vCap = VideoCapture.withOutput(recorder)
-                videoCapture = vCap
-
                 cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(this, cameraSelector, preview, vCap)
-            } catch (e: Exception) {
-                Toast.makeText(this, "카메라를 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
+                cameraProvider.bindToLifecycle(this, cameraSelector, preview, newVideoCapture)
+            } catch (exc: Exception) {
+                Toast.makeText(this, "카메라를 열 수 없습니다", Toast.LENGTH_SHORT).show()
             }
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun startRecording() {
-        val vc = videoCapture ?: run {
-            Toast.makeText(this, "카메라가 아직 준비되지 않았어요", Toast.LENGTH_SHORT).show()
+    private fun captureVideo() {
+        val vCapture = videoCapture ?: return
+
+        val activeRecording = recording
+        if (activeRecording != null) {
+            activeRecording.stop()
+            recording = null
             return
         }
 
-        val name = "블랙캠_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.KOREA).format(Date())
-        val values = ContentValues().apply {
+        val name = "블랙캠_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.KOREA)
+            .format(System.currentTimeMillis())
+        val contentValues = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/블랙캠")
             }
         }
-        val outputOptions = MediaStoreOutputOptions.Builder(
-            contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        ).setContentValues(values).build()
 
-        b.black.visibility = View.VISIBLE
-        b.blackInfo.visibility = View.VISIBLE
+        val outputOptions = MediaStoreOutputOptions
+            .Builder(contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            .setContentValues(contentValues)
+            .build()
+
+        viewBinding.black.visibility = View.VISIBLE
+        viewBinding.blackInfo.visibility = View.VISIBLE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val audioGranted = ContextCompat.checkSelfPermission(
             this, Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
 
-        var pending = vc.output.prepareRecording(this, outputOptions)
-        if (audioGranted) {
-            pending = pending.withAudioEnabled()
-        }
-
-        recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
-            if (event is VideoRecordEvent.Finalize) {
-                b.black.visibility = View.GONE
-                b.blackInfo.visibility = View.GONE
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                b.btnRecord.text = "● 녹화 시작"
-                if (!event.hasError()) {
-                    Toast.makeText(this, "저장 완료 — 갤러리 / Movies/블랙캠 폴더", Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(this, "녹화 오류 (코드 ${event.error})", Toast.LENGTH_LONG).show()
+        recording = vCapture.output
+            .prepareRecording(this, outputOptions)
+            .apply {
+                if (audioGranted) {
+                    withAudioEnabled()
                 }
-                recording = null
             }
-        }
-        b.btnRecord.text = "■ 녹화 중지"
-    }
-
-    private fun stopRecording() {
-        recording?.stop()
+            .start(ContextCompat.getMainExecutor(this)) { recordEvent ->
+                if (recordEvent is VideoRecordEvent.Finalize) {
+                    viewBinding.black.visibility = View.GONE
+                    viewBinding.blackInfo.visibility = View.GONE
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    viewBinding.btnRecord.text = "● 녹화 시작"
+                    if (!recordEvent.hasError()) {
+                        Toast.makeText(this, "저장 완료 — 갤러리 / Movies/블랙캠", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this, "녹화 오류 (" + recordEvent.error + ")", Toast.LENGTH_LONG).show()
+                    }
+                    recording = null
+                }
+            }
+        viewBinding.btnRecord.text = "■ 녹화 중지"
     }
 
     override fun onStop() {
