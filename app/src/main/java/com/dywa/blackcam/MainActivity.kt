@@ -9,7 +9,7 @@ import android.provider.MediaStore
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.activity.result.contracts.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
